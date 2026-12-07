@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: pilote
+      POSTGRES_USER: pilote
+      POSTGRES_PASSWORD: "${PILOT_POSTGRES_PASSWORD:?Set PILOT_POSTGRES_PASSWORD}"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pilote -d pilote"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    image: kassatech-api-pilote:test
+    environment:
+      DATABASE_URL: "postgresql+psycopg://pilote:${PILOT_POSTGRES_PASSWORD:?Set PILOT_POSTGRES_PASSWORD}@db:5432/pilote"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::8000"
