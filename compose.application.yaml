@@ -1,0 +1,42 @@
+name: "kassatech-${PILOT_ENV:?Set PILOT_ENV}"
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pilote
+      POSTGRES_USER: pilote
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pilote -d pilote"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    image: "${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}"
+    restart: unless-stopped
+    environment:
+      DATABASE_USER: pilote
+      DATABASE_HOST: db
+      DATABASE_NAME: pilote
+      DATABASE_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PILOT_API_PORT:?Set PILOT_API_PORT}:8000"
+
+secrets:
+  db_password:
+    file: "${PILOT_DB_PASSWORD_PATH:?Set PILOT_DB_PASSWORD_PATH}"
+
+volumes:
+  db_data:
