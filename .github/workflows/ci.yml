@@ -1,0 +1,28 @@
+name: CI pilote
+
+on:
+  push:
+    branches:
+      - "feature/**"
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests Python
+    runs-on: [self-hosted, Linux, X64, kassatech-ci]
+    timeout-minutes: 15
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Installer et tester
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          .venv/bin/python -m pytest -W error
