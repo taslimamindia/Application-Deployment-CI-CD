@@ -26,3 +26,14 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements-dev.txt
           .venv/bin/python -m pytest -W error
+
+      - name: Construire et verifier l'image
+        env:
+          DOCKER_HOST: unix:///run/user/1001/docker.sock
+        run: |
+          docker info --format '{{json .SecurityOptions}}' | grep -Fq 'name=rootless'
+          image="kassatech-api-pilote:ci-${GITHUB_SHA}"
+          docker build --tag "$image" .
+          docker run --rm --network none "$image" \
+            python -c "from app.main import app; print('API chargee')"
+          docker image inspect --format '{{.Id}}' "$image"
