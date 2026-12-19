@@ -20,14 +20,17 @@ jobs:
       DOCKER_HOST: unix:///run/user/1001/docker.sock
       PILOT_ENV: ci-${{ github.run_id }}-${{ github.run_attempt }}
       PILOT_API_IMAGE: kassatech-api-pilote:ci-${{ github.sha }}
-      PILOT_DB_ADMIN_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/admin
-      PILOT_DB_MIGRATION_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/migration
-      PILOT_DB_API_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/api
     steps:
       - name: Recuperer le code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+
+      - name: Configurer les chemins temporaires
+        run: |
+          echo "PILOT_DB_ADMIN_PASSWORD_PATH=$RUNNER_TEMP/pilot-ci-secrets/admin" >> "$GITHUB_ENV"
+          echo "PILOT_DB_MIGRATION_PASSWORD_PATH=$RUNNER_TEMP/pilot-ci-secrets/migration" >> "$GITHUB_ENV"
+          echo "PILOT_DB_API_PASSWORD_PATH=$RUNNER_TEMP/pilot-ci-secrets/api" >> "$GITHUB_ENV"
 
       - name: Installer et tester
         run: |
