@@ -1,24 +1,111 @@
+name: "kassatech-${PILOT_ENV:?Set PILOT_ENV}"
+
 services:
   db:
     image: postgres:17
     environment:
       POSTGRES_DB: pilote
-      POSTGRES_USER: pilote
-      POSTGRES_PASSWORD: "${PILOT_POSTGRES_PASSWORD:?Set PILOT_POSTGRES_PASSWORD}"
+      POSTGRES_USER: pilote_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets:
+      - db_admin_password
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pilote -d pilote"]
+      test: ["CMD-SHELL", "pg_isready -U pilote_admin -d pilote"]
       interval: 5s
       timeout: 3s
       retries: 12
 
   api:
-    image: kassatech-api-pilote:test
+    image: "${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}"
     environment:
-      DATABASE_URL: "postgresql+psycopg://pilote:${PILOT_POSTGRES_PASSWORD:?Set PILOT_POSTGRES_PASSWORD}@db:5432/pilote"
+      DATABASE_USER: pilote_api
+      DATABASE_HOST: db
+      DATABASE_NAME: pilote
+      DATABASE_PASSWORD_FILE: /run/secrets/db_api_password
+    secrets:
+      - db_api_password
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "127.0.0.1::8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).read()"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    profiles: ["maintenance"]
+    image: "${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}"
+    environment:
+      DATABASE_USER: pilote_migration
+      DATABASE_HOST: db
+      DATABASE_NAME: pilote
+      DATABASE_PASSWORD_FILE: /run/secrets/db_migration_password
+    secrets:
+      - db_migration_password
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+
+  db-setup:
+    profiles: ["maintenance"]
+    image: "${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}"
+    environment:
+      DATABASE_HOST: db
+      DATABASE_NAME: pilote
+      DATABASE_USER: pilote_admin
+      DATABASE_PASSWORD_FILE: /run/secrets/db_admin_password
+      MIGRATION_PASSWORD_FILE: /run/secrets/db_migration_password
+      API_PASSWORD_FILE: /run/secrets/db_api_password
+    secrets:
+      - db_admin_password
+      - db_migration_password
+      - db_api_password
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "app.db_setup"]
+
+  smoke:
+    profiles: ["ci"]
+    image: "${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}"
+    depends_on:
+      api:
+        condition: service_healthy
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import json
+        from urllib.request import Request, urlopen
+
+        base = "http://api:8000"
+        request = Request(
+            f"{base}/notes",
+            data=json.dumps({"titre": "CI integration"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=5) as response:
+            assert response.status == 201
+            created = json.load(response)
+        assert created["titre"] == "CI integration"
+
+        with urlopen(f"{base}/notes", timeout=5) as response:
+            notes = json.load(response)
+        assert created in notes
+        print("API and PostgreSQL integration passed.")
+
+secrets:
+  db_admin_password:
+    file: "${PILOT_DB_ADMIN_PASSWORD_PATH:?Set PILOT_DB_ADMIN_PASSWORD_PATH}"
+  db_migration_password:
+    file: "${PILOT_DB_MIGRATION_PASSWORD_PATH:?Set PILOT_DB_MIGRATION_PASSWORD_PATH}"
+  db_api_password:
+    file: "${PILOT_DB_API_PASSWORD_PATH:?Set PILOT_DB_API_PASSWORD_PATH}"

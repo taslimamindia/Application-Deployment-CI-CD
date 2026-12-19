@@ -9,12 +9,20 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   tests:
     name: Tests Python
     runs-on: [self-hosted, Linux, X64, kassatech-ci]
     timeout-minutes: 15
+    env:
+      DOCKER_HOST: unix:///run/user/1001/docker.sock
+      PILOT_ENV: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      PILOT_API_IMAGE: kassatech-api-pilote:ci-${{ github.sha }}
+      PILOT_DB_ADMIN_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/admin
+      PILOT_DB_MIGRATION_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/migration
+      PILOT_DB_API_PASSWORD_PATH: ${{ runner.temp }}/pilot-ci-secrets/api
     steps:
       - name: Recuperer le code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -28,12 +36,48 @@ jobs:
           .venv/bin/python -m pytest -W error
 
       - name: Construire et verifier l'image
-        env:
-          DOCKER_HOST: unix:///run/user/1001/docker.sock
         run: |
           docker info --format '{{json .SecurityOptions}}' | grep -Fq 'name=rootless'
-          image="kassatech-api-pilote:ci-${GITHUB_SHA}"
-          docker build --tag "$image" .
-          docker run --rm --network none "$image" \
+          docker build --tag "$PILOT_API_IMAGE" .
+          docker run --rm --network none "$PILOT_API_IMAGE" \
             python -c "from app.main import app; print('API chargee')"
-          docker image inspect --format '{{.Id}}' "$image"
+          docker image inspect --format '{{.Id}}' "$PILOT_API_IMAGE"
+
+      - name: Creer les secrets ephemeres
+        run: |
+          secret_dir="${RUNNER_TEMP}/pilot-ci-secrets"
+          install -d -m 700 "$secret_dir"
+          umask 077
+          for name in admin migration api; do
+            openssl rand -hex 32 > "$secret_dir/$name"
+            chmod 444 "$secret_dir/$name"
+          done
+
+      - name: Tester migration et API avec PostgreSQL
+        run: |
+          docker compose -f compose.integration.yaml up -d --wait db
+          docker compose --profile maintenance -f compose.integration.yaml \
+            run --rm db-setup bootstrap
+          docker compose --profile maintenance -f compose.integration.yaml \
+            run --rm migrate
+          docker compose --profile maintenance -f compose.integration.yaml \
+            run --rm db-setup grant
+          docker compose -f compose.integration.yaml up -d --wait api
+          docker compose --profile ci -f compose.integration.yaml \
+            run --rm smoke
+
+      - name: Publier l'image GHCR depuis develop
+        if: github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/api"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker tag "$PILOT_API_IMAGE" "$image:sha-${GITHUB_SHA}"
+          docker push "$image:sha-${GITHUB_SHA}"
+
+      - name: Nettoyer l'environnement d'integration
+        if: always()
+        run: |
+          docker compose -f compose.integration.yaml down --volumes --remove-orphans || true
+          rm -rf -- "${RUNNER_TEMP}/pilot-ci-secrets"
