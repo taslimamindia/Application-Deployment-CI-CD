@@ -74,6 +74,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "${RUNNER_TEMP}/ghcr-auth.XXXXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
           image="ghcr.io/${GITHUB_REPOSITORY,,}/api"
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           docker tag "$PILOT_API_IMAGE" "$image:sha-${GITHUB_SHA}"
